@@ -79,7 +79,7 @@ def main(
 
     best_ckpt_callback = ModelCheckpointSymlink(
         dirpath=ckpt_dirpath,
-        save_top_k=2,
+        save_top_k=1,  # keep only the best epoch (best.ckpt points to it) to save disk
         save_weights_only=True,  # for intermediate checkpoints, only saving weights
         monitor="val_dice",
         mode="max",

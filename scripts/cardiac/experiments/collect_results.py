@@ -59,7 +59,12 @@ def main():
     for name, d in res.items():
         if not NAME.match(name):
             continue
-        s = parse(name); ex = EXTRA.get(name, {})
+        s = parse(name); ex = dict(EXTRA.get(name, {}))
+        if s["views"] != "2CH + 4CH" and "notes" not in ex:
+            mixed = res.get(name[: -len(s["views"]) - 1])
+            bbtxt = "rescaled" if s["rescaled"] != "no" else "not rescaled"
+            ex["notes"] = (f"Backbone pretrained on both views, {bbtxt}; finetuned and tested on {s['views']} only "
+                           f"(100 test images)." + (f" Mixed-view model on the same {s['views']} images: {view_dice(mixed, s['views'])}" if mixed else ""))
         pc = d["per_class_global_dice"]
         rows.append([name, s["strat"], s["pct"], s["bb"], ex.get("pretrain_change", s["change"]),
                      s["rescaled"], s["views"], ex.get("bblr", s["bblr"]), s["outlr"], d["n_slices"],

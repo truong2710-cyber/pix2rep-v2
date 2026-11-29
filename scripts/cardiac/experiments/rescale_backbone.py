@@ -41,8 +41,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--src", required=True); p.add_argument("--dst", required=True)
     p.add_argument("--ckpt_name", default="best"); p.add_argument("--factor", type=float, default=None)
+    p.add_argument("--overrides", nargs="*", default=[], help="hydra overrides used to build the backbone (e.g. U-Net channel cap)")
     a = p.parse_args()
-    cfg = Config(overrides=[]).cfg
+    cfg = Config(overrides=a.overrides).cfg
     torch.manual_seed(0)
     fresh = build_backbone(cfg)
     init_rms = {k: v.float().pow(2).mean().sqrt().item() for k, v in fresh.state_dict().items() if v.ndim == 4}
