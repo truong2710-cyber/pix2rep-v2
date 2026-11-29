@@ -1045,13 +1045,20 @@ def wandb_run_meta(
     strategy: str | None = None,
     label_pct: int | None = None,
     backbone_name: str | None = None,
+    views: list | None = None,
+    lr_backbone: float | None = None,
 ) -> dict:
     """WandB display name, group, tags and config following the naming convention
     `{dataset}-pretrain` and `{dataset}-{strategy}-{pct}pct[-{backbone}]`.
     The local experiment name (output dirs, metrics files) is kept in config as `exp.local_name`."""
     if stage == "pretrain":
         name = f"{dataset}-pretrain"
-        return dict(name=name, group=name, tags=[dataset, "pretrain"], config={"exp.local_name": exp_name})
+        # variants (e.g. pretrain_CAMUS_resize128) get a suffix so runs are distinguishable in WandB
+        suffix = re.sub(rf"^pretrain_{re.escape(dataset)}_?", "", exp_name).replace("_", "-")
+        group = name
+        if suffix:
+            name = f"{name}-{suffix}"
+        return dict(name=name, group=group, tags=[dataset, "pretrain"], config={"exp.local_name": exp_name})
     st = _STRATEGY_SHORT.get(strategy, strategy)
     bb = None
     if st != "scratch" and backbone_name:
@@ -1059,6 +1066,12 @@ def wandb_run_meta(
         bb = m.group(1) if m else backbone_name
     name = f"{dataset}-{st}-{label_pct}pct" + (f"-{bb}" if bb else "")
     tags = [dataset, st, f"{label_pct}pct"] + ([f"backbone-{bb}"] if bb else [])
+    if st != "scratch" and lr_backbone is not None and abs(lr_backbone - 5e-5) > 1e-12:  # non-default lr
+        name += f"-lr{lr_backbone:g}"
+        tags.append(f"lr{lr_backbone:g}")
+    if views and len(views) == 1:  # single-view runs are named after their view
+        name += f"-{views[0]}"
+        tags.append(str(views[0]))
     config = {
         "exp.strategy": st,
         "exp.label_pct": label_pct,
