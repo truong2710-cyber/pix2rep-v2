@@ -4,3 +4,4 @@ params:
   out_channels_repr: 1024
   norm: batch
   bilinear: false
+  max_channels: null # e.g. 512 to cap the channel width of the U-Net

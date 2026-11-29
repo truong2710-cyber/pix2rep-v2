@@ -4,7 +4,7 @@ import os
 import torch
 import wandb_osh
 from lightning import Trainer, seed_everything
-from lightning.pytorch.callbacks import LearningRateMonitor, ModelCheckpoint
+from lightning.pytorch.callbacks import EarlyStopping, LearningRateMonitor, ModelCheckpoint
 from lightning.pytorch.loggers import WandbLogger
 from loguru import logger
 from torch.utils.data import ConcatDataset
@@ -33,6 +33,7 @@ def main(
     resume: bool = False,
     wandb_id: str | None = None,
     dataset: str = "ACDC",
+    early_stopping_patience: int = 0,
 ):
     meta = wandb_run_meta(dataset=dataset, stage="pretrain", exp_name=experiment_name)
     wandb_kwargs = {}
@@ -87,6 +88,17 @@ def main(
         sync_batchnorm = False
 
     model = Pix2Repv2PretrainingModule(cfg)
+    callbacks = [
+        LearningRateMonitor(logging_interval="step"),
+        TriggerWandbSyncLightningCallback(),
+        last_ckpt_callback,
+        best_ckpt_callback,
+    ]
+    if early_stopping_patience > 0:
+        # stop when val_loss has not improved for `early_stopping_patience` validation epochs
+        callbacks.append(
+            EarlyStopping(monitor="val_loss", mode="min", patience=early_stopping_patience)
+        )
     trainer = Trainer(
         accelerator="cuda",
         strategy=strategy,
@@ -96,12 +108,7 @@ def main(
         logger=wandb_logger,
         max_epochs=cfg.pretraining.num_epochs,
         sync_batchnorm=sync_batchnorm,
-        callbacks=[
-            LearningRateMonitor(logging_interval="step"),
-            TriggerWandbSyncLightningCallback(),
-            last_ckpt_callback,
-            best_ckpt_callback,
-        ],
+        callbacks=callbacks,
     )
     ckpt_path = None
     if resume:
@@ -153,6 +160,12 @@ if __name__ == "__main__":
         type=str,
         default=None,
         help="ID of an existing WandB run to keep logging into (e.g. when resuming)",
+    )
+    parser.add_argument(
+        "--early_stopping_patience",
+        type=int,
+        default=0,
+        help="If > 0, stop when val_loss has not improved for this many epochs (0 = disabled)",
     )
     parser.add_argument("--overrides", nargs="*", default=[])
     args = parser.parse_args()
@@ -335,4 +348,5 @@ if __name__ == "__main__":
         resume=args.resume,
         wandb_id=args.wandb_id,
         dataset=args.pretraining_dataset,
+        early_stopping_patience=args.early_stopping_patience,
     )

@@ -43,6 +43,8 @@ def main(
     ckpt_name: str,
     strategy: "str",
     dataset: str,
+    resume: bool = False,
+    wandb_id: str | None = None,
 ):
     meta = wandb_run_meta(
         dataset=dataset,
@@ -52,12 +54,14 @@ def main(
         label_pct=cfg.finetuning.num_patients,
         backbone_name=backbone_name,
     )
+    wandb_kwargs = {"id": wandb_id, "resume": "allow"} if wandb_id is not None else {}
     wandb_logger = WandbLogger(
         project="Pix2Repv2-finetuning",
         name=meta["name"],
         group=meta["group"],
         tags=meta["tags"],
         save_dir="output",
+        **wandb_kwargs,
     )
     wandb_logger.experiment.config.update(meta["config"], allow_val_change=True)
 
@@ -131,7 +135,15 @@ def main(
             best_ckpt_callback,
         ],
     )
-    trainer.fit(model, train_loader_sup, val_loader_sup)
+    ckpt_path = None
+    if resume:
+        # Full checkpoint (weights + optimizer + LR scheduler + epoch/step + best-ckpt state)
+        # written every epoch. Use the same --overrides as the original run.
+        ckpt_path = str(ckpt_dirpath / "last.ckpt")
+        if not Path(ckpt_path).exists():
+            raise FileNotFoundError(f"--resume given but no checkpoint found at {ckpt_path}")
+        logger.info(f"Resuming finetuning from {ckpt_path}")
+    trainer.fit(model, train_loader_sup, val_loader_sup, ckpt_path=ckpt_path)
 
     with (ckpt_dirpath / "selected_patients.json").open("w") as f:
         if hasattr(train_loader_sup.dataset, "dataset"):
@@ -169,6 +181,19 @@ if __name__ == "__main__":
         type=str,
         default="finetuning",  # {finetuning, linear_probing, scratch}
         help="Which finetuning strategy to use. Could be full finetuning, linear probing or training from scratch",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        default=False,
+        help="Resume from output/lightning_logs/finetuning/cardiac/<exp_name>/checkpoints/last.ckpt "
+        "(use the same --overrides as the original run)",
+    )
+    parser.add_argument(
+        "--wandb_id",
+        type=str,
+        default=None,
+        help="ID of an existing WandB run to keep logging into (e.g. when resuming)",
     )
     parser.add_argument("--overrides", nargs="*", default=[])
     args = parser.parse_args()
@@ -309,4 +334,6 @@ if __name__ == "__main__":
         ckpt_name=args.ckpt_name,
         strategy=args.strategy,
         dataset=args.finetuning_dataset,
+        resume=args.resume,
+        wandb_id=args.wandb_id,
     )

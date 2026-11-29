@@ -64,6 +64,9 @@ def _camus_cfg(cfg) -> dict:
     """Returns the CAMUS-specific config block (cfg.data.camus) with defaults filled in."""
     defaults = {
         "target_spacing": 0.6,
+        # If set (e.g. 128): resize every full image to (resize_to, resize_to) instead of resampling
+        # to `target_spacing` + cropping random patches (null = original pipeline).
+        "resize_to": None,
         "views": list(CAMUS_VIEWS),
         "use_half_sequence_gt": False,
         "speckle_noise_std": 0.15,
@@ -75,6 +78,22 @@ def _camus_cfg(cfg) -> dict:
     if user_cfg is not None:
         defaults.update({k: v for k, v in user_cfg.items()})
     return defaults
+
+
+def _resize_spacing(
+    spacing_in: tuple[float, float, float], W: int, H: int, size: int
+) -> tuple[float, float, float]:
+    """`spacing_out` that makes `utils.resample` return exactly a (size, size) image.
+
+    Lets us "just resize" the full image to size x size while reusing `utils.resample`, whose
+    returned `actual_spacing_out` is what the evaluation script uses to resample predictions back
+    to the original grid.
+    """
+    return (
+        spacing_in[0] * (W - 1) / (size - 1),
+        spacing_in[1] * (H - 1) / (size - 1),
+        1.0,
+    )
 
 
 def _resolve_nifti(path_without_ext: str) -> str:
@@ -275,39 +294,51 @@ class CAMUSPatchSSL(Dataset):
         frame_tensor = torch.tensor(
             rearrange(frame, "W H -> 1 W H 1"), dtype=torch.float32
         )
+        resize_to = self.camus_cfg.get("resize_to")
+        if resize_to:
+            spacing_out = _resize_spacing(
+                spacing_in, frame_tensor.shape[1], frame_tensor.shape[2], int(resize_to)
+            )
+        else:
+            spacing_out = (self.target_spacing, self.target_spacing, 1.0)
         frame_tensor, _ = utils.resample(
             img=frame_tensor,
             spacing_in=spacing_in,
-            spacing_out=(self.target_spacing, self.target_spacing, 1.0),
+            spacing_out=spacing_out,
             mode="bilinear",  # no overshoot outside the sector
         )  # shape: (C=1, W, H, D=1)
 
-        subject = tio.Subject(
-            slice_2d=tio.ScalarImage(tensor=frame_tensor),
-            sampling_map=tio.LabelMap(tensor=sector_mask(frame_tensor)),
-        )
-
-        w, h, _ = subject.spatial_shape
-        patch_size_factor = np.random.uniform(
-            self.min_patch_size_factor,
-            self.max_patch_size_factor,
-        )
-        side = max(16, round(min(h, w) * patch_size_factor))
-        patch_size = (side, side, 1)
-
-        # Patch center sampled inside the US sector. Fall back to uniform sampling if the
-        # sector mask is empty / too close to the borders for the requested patch size.
-        try:
-            sampler = tio.data.WeightedSampler(
-                patch_size=patch_size, probability_map="sampling_map"
+        if resize_to:
+            # Full image already resized to (resize_to, resize_to): no extra random patch crop,
+            # the geometric views (crop/zoom/rotation) come from the affine transform below.
+            patch_data = frame_tensor
+        else:
+            subject = tio.Subject(
+                slice_2d=tio.ScalarImage(tensor=frame_tensor),
+                sampling_map=tio.LabelMap(tensor=sector_mask(frame_tensor)),
             )
-            patch = next(sampler._generate_patches(subject, num_patches=1))
-        except Exception:
-            sampler = tio.data.UniformSampler(patch_size=patch_size)
-            patch = next(sampler._generate_patches(subject, num_patches=1))
 
-        resized_patch = self.resizer(patch)  # shape: (C=1, W=128, H=128, D=1)
-        patch_data = resized_patch["slice_2d"].data
+            w, h, _ = subject.spatial_shape
+            patch_size_factor = np.random.uniform(
+                self.min_patch_size_factor,
+                self.max_patch_size_factor,
+            )
+            side = max(16, round(min(h, w) * patch_size_factor))
+            patch_size = (side, side, 1)
+
+            # Patch center sampled inside the US sector. Fall back to uniform sampling if the
+            # sector mask is empty / too close to the borders for the requested patch size.
+            try:
+                sampler = tio.data.WeightedSampler(
+                    patch_size=patch_size, probability_map="sampling_map"
+                )
+                patch = next(sampler._generate_patches(subject, num_patches=1))
+            except Exception:
+                sampler = tio.data.UniformSampler(patch_size=patch_size)
+                patch = next(sampler._generate_patches(subject, num_patches=1))
+
+            resized_patch = self.resizer(patch)  # shape: (C=1, W=128, H=128, D=1)
+            patch_data = resized_patch["slice_2d"].data
 
         # SSL photometric augmentations
         if self.apply_augmentations:
@@ -460,13 +491,21 @@ class CAMUSPatchSupervised(Dataset):
         actual_spacing_out = orig_spacing
         if self.is_resampled:
             # RandomScale of +/-10% around the target spacing to augment scale variability
-            if self.apply_augmentations:
-                s_out = np.random.uniform(
-                    0.9 * self.target_spacing, 1.1 * self.target_spacing
+            resize_to = self.camus_cfg.get("resize_to")
+            if resize_to:
+                # "Just resize" the full image to (resize_to, resize_to); the 128x128 LabelSampler
+                # below then returns the whole image (no extra crop, no scale augmentation).
+                target_spacing = _resize_spacing(
+                    orig_spacing, img_tensor.shape[1], img_tensor.shape[2], int(resize_to)
                 )
             else:
-                s_out = self.target_spacing
-            target_spacing = (s_out, s_out, 1.0)
+                if self.apply_augmentations:
+                    s_out = np.random.uniform(
+                        0.9 * self.target_spacing, 1.1 * self.target_spacing
+                    )
+                else:
+                    s_out = self.target_spacing
+                target_spacing = (s_out, s_out, 1.0)
 
             img_resampled, actual_spacing_out = utils.resample(
                 img=subject["image"].data,
@@ -614,10 +653,17 @@ class CAMUSSupervisedEval(Dataset):
 
         actual_spacing_out = orig_spacing
         if self.is_resampled:
+            resize_to = self.camus_cfg.get("resize_to")
+            if resize_to:
+                spacing_out = _resize_spacing(
+                    orig_spacing, img_tensor.shape[1], img_tensor.shape[2], int(resize_to)
+                )
+            else:
+                spacing_out = (self.target_spacing, self.target_spacing, 1.0)
             img_tensor, actual_spacing_out = utils.resample(
                 img=img_tensor,
                 spacing_in=orig_spacing,
-                spacing_out=(self.target_spacing, self.target_spacing, 1.0),
+                spacing_out=spacing_out,
                 mode="bicubic",
             )
 

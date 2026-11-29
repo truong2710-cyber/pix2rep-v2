@@ -5,6 +5,7 @@ random_seed: 42
 
 # CAMUS (2D echocardiography) specific parameters. Ignored by the cine-MRI datasets.
 camus:
+  resize_to: null # e.g. 128: resize full image to 128x128 (no resample/patch crop); null = original pipeline
   target_spacing: 0.6 # mm, in-plane resampling for all stages (native CAMUS spacing: 0.308 mm)
   views: [2CH, 4CH]
   use_half_sequence_gt: false # false: finetune on ED/ES images only (standard benchmark)

@@ -13,6 +13,7 @@ class UNet(nn.Module):
         init_filters: int = 64,
         norm: str = "batch",
         bilinear: bool = False,
+        max_channels: int | None = None,
     ):
         super(UNet, self).__init__()
         self.in_channels = in_channels
@@ -24,6 +25,24 @@ class UNet(nn.Module):
             self.n_feature_maps = init_filters
         else:
             self.n_feature_maps = out_channels_repr
+
+        if max_channels is not None:
+            # Same U-Net, but no layer has more than `max_channels` channels (fewer params / faster).
+            assert not bilinear, "max_channels is only implemented for bilinear=False"
+            ch = [min(init_filters * 2**i, max_channels) for i in range(6)]
+            self.inc = DoubleConv(in_channels, ch[0], norm)
+            self.down1 = Down(ch[0], ch[1], norm)
+            self.down2 = Down(ch[1], ch[2], norm)
+            self.down3 = Down(ch[2], ch[3], norm)
+            self.down4 = Down(ch[3], ch[4], norm)
+            self.down5 = Down(ch[4], ch[5], norm)
+            self.up1 = Up(ch[5], ch[4], norm, bilinear, skip_channels=ch[4])
+            self.up2 = Up(ch[4], ch[3], norm, bilinear, skip_channels=ch[3])
+            self.up3 = Up(ch[3], ch[2], norm, bilinear, skip_channels=ch[2])
+            self.up4 = Up(ch[2], ch[1], norm, bilinear, skip_channels=ch[1])
+            last_out = out_channels_repr if out_channels_repr is not None else init_filters
+            self.up5 = Up(ch[1], last_out, norm, bilinear, skip_channels=ch[0])
+            return
 
         self.inc = DoubleConv(in_channels, init_filters, norm)
         self.down1 = Down(init_filters, init_filters * 2, norm)
@@ -176,6 +195,7 @@ class Up(nn.Module):
         norm: str,
         bilinear: bool = True,
         ndim: int = 2,
+        skip_channels: int | None = None,
     ):
         super().__init__()
         self.ndim = ndim
@@ -194,13 +214,15 @@ class Up(nn.Module):
             self.up = nn.Upsample(scale_factor=2, mode=up_mode, align_corners=True)
             self.conv = DoubleConv(in_channels, out_channels, norm, self.ndim)
         else:
+            if skip_channels is None:  # original behaviour
+                skip_channels = in_channels // 2
             self.up = convtranspose(
                 in_channels,
-                in_channels // 2,
+                skip_channels,
                 kernel_size=2,
                 stride=2,
             )
-            self.conv = DoubleConv(in_channels, out_channels, norm, self.ndim)
+            self.conv = DoubleConv(2 * skip_channels, out_channels, norm, self.ndim)
 
     def forward(self, x1, x2):
         # input is (1, C, H, W)
