@@ -34,20 +34,24 @@ STRAT = {"finetune": "full finetune", "linprobe": "linear probe (frozen backbone
 def parse(name):
     m = NAME.match(name)
     pct, strat, bb, view = m.groups()
+    seed = re.search(r"_seed(\d+)", bb or "")
+    bb = re.sub(r"_seed\d+", "", bb) if bb else bb
     rescaled = bb is not None and bb.endswith("rescaled")
     base = (bb or "").replace("rescaled", "")
     if re.match(r"ep27_lr", base):
         base = "ep27"
     change = {"ep27": "none (baseline, epoch 27 checkpoint)", "": "",
               "resize128": "images resized to 128x128 (no crop), all stages",
-              "cap512": "U-Net channels capped at 512, repr dim 512"}.get(base, base)
+              "cap512": "U-Net channels capped at 512, repr dim 512",
+              "resize128cap512early": "both changes: images resized to 128x128 (no crop) and U-Net channels capped at 512, repr dim 512; EARLY checkpoint (epoch 26, val loss 3.45), pretraining not finished",
+              "resize128early": "images resized to 128x128 (no crop), all stages; EARLY checkpoint (epoch 26, val loss 2.99), pretraining not finished"}.get(base, base)
     if strat == "scratch":
         change, rescaled = "", False
     bblr = {"finetune": 5e-5, "linprobe": "frozen", "scratch": 1e-4}[strat]
     outlr = 7.6e-3 if strat == "linprobe" else 1e-2
     return dict(pct=int(pct), strat=STRAT[strat], bb=("none" if strat == "scratch" else {"ep27": "baseline (epoch 27)"}.get(base, f"pretrain_CAMUS_{base}")),
                 change=change, rescaled="yes (per-layer, function preserved)" if rescaled else "no",
-                views=view or "2CH + 4CH", bblr=bblr, outlr=outlr)
+                views=view or "2CH + 4CH", bblr=bblr, outlr=outlr, seed=seed.group(1) if seed else None)
 
 def view_dice(d, v):
     xs = [np.mean(x) for k, x in d["per_patient_dice_scores"].items() if f"_{v}_" in k]
@@ -69,9 +73,9 @@ def main():
         rows.append([name, s["strat"], s["pct"], s["bb"], ex.get("pretrain_change", s["change"]),
                      s["rescaled"], s["views"], ex.get("bblr", s["bblr"]), s["outlr"], d["n_slices"],
                      round(d["mean_global_dice"], 4), pc["label_1"], pc["label_2"], pc["label_3"],
-                     view_dice(d, "2CH"), view_dice(d, "4CH"), ex.get("notes", ""), d["date"][:16]])
+                     view_dice(d, "2CH"), view_dice(d, "4CH"), ex.get("notes", "") or (f"seed {s['seed']}: different patient subset and random init than the default seed 42" if s["seed"] else ""), d["date"][:16]])
     order = {"full finetune": 0, "linear probe (frozen backbone)": 1, "from scratch (no pretraining)": 2}
-    rows.sort(key=lambda r: (r[6] != "2CH + 4CH", r[6], r[3], r[5], order[r[1]], r[2]))
+    rows.sort(key=lambda r: (r[17], r[0]))  # chronological: new results are appended at the end of the sheet
     out = [HEADER] + rows
     json.dump(out, open("output/results_table.json", "w"))
     with open("output/results_table.csv", "w", newline="") as f:

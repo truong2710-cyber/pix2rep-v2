@@ -1034,6 +1034,19 @@ class ModelCheckpointSymlink(ModelCheckpoint):
         target = os.path.abspath(self.best_model_path)
         os.symlink(target, best_ckpt_path)
 
+    def on_train_end(self, trainer, pl_module):
+        # With save_top_k=1 the final best checkpoint can be written after the last
+        # on_validation_end, leaving best.ckpt pointing at a deleted file: refresh it here.
+        if not trainer.is_global_zero or not self.best_model_path:
+            return
+        best_ckpt_path = os.path.join(self.dirpath, "best.ckpt")
+        if os.path.islink(best_ckpt_path) or os.path.exists(best_ckpt_path):
+            try:
+                os.remove(best_ckpt_path)
+            except FileNotFoundError:
+                pass
+        os.symlink(os.path.abspath(self.best_model_path), best_ckpt_path)
+
 
 _STRATEGY_SHORT = {"finetuning": "finetune", "linear_probing": "linprobe", "scratch": "scratch"}
 
@@ -1047,6 +1060,7 @@ def wandb_run_meta(
     backbone_name: str | None = None,
     views: list | None = None,
     lr_backbone: float | None = None,
+    seed: int | None = None,
 ) -> dict:
     """WandB display name, group, tags and config following the naming convention
     `{dataset}-pretrain` and `{dataset}-{strategy}-{pct}pct[-{backbone}]`.
@@ -1069,6 +1083,9 @@ def wandb_run_meta(
     if st != "scratch" and lr_backbone is not None and abs(lr_backbone - 5e-5) > 1e-12:  # non-default lr
         name += f"-lr{lr_backbone:g}"
         tags.append(f"lr{lr_backbone:g}")
+    if seed is not None and seed != 42:  # non-default seed (different patients and init)
+        name += f"-seed{seed}"
+        tags.append(f"seed{seed}")
     if views and len(views) == 1:  # single-view runs are named after their view
         name += f"-{views[0]}"
         tags.append(str(views[0]))

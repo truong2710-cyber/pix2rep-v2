@@ -55,6 +55,7 @@ def main(
         backbone_name=backbone_name,
         views=list(cfg.data.camus.views) if dataset == "CAMUS" else None,
         lr_backbone=float(cfg.finetuning.finetuning_lr_backbone),
+        seed=int(cfg.data.random_seed),
     )
     wandb_kwargs = {"id": wandb_id, "resume": "allow"} if wandb_id is not None else {}
     wandb_logger = WandbLogger(
