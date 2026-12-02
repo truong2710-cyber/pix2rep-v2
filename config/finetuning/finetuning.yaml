@@ -1,6 +1,7 @@
 n_classes: 4 # The 3 datasets (ACDC/M&Ms/M&Ms-2) have 4 classes (background, LV, RV, MYO)
 num_patients: 100 # proportion of patients to use during fine-tuning
 num_epochs: 100
+accumulate_grad_batches: 1 # >1 with a smaller data.batch_size_finetuning keeps the effective batch size at lower memory
 
 in_context_proj_norm: batch
 

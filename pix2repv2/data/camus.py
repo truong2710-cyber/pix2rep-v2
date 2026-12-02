@@ -67,6 +67,8 @@ def _camus_cfg(cfg) -> dict:
         # If set (e.g. 128): resize every full image to (resize_to, resize_to) instead of resampling
         # to `target_spacing` + cropping random patches (null = original pipeline).
         "resize_to": None,
+        # Finetuning patch size (default 128). Set equal to resize_to (e.g. 224) to train on whole images.
+        "patch_size": PATCH_SIZE,
         "views": list(CAMUS_VIEWS),
         "use_half_sequence_gt": False,
         "speckle_noise_std": 0.15,
@@ -112,8 +114,12 @@ def _patient_dir(data_folder_path: str, pid: str) -> str:
 def read_camus_split(data_folder_path: str, split: str) -> list[str]:
     """Reads the official CAMUS split file and returns the list of patient ids."""
     assert split in CAMUS_SPLITS, f"split must be one of {CAMUS_SPLITS}, got {split}"
+    # Optional alternative split (e.g. CAMUS_SPLIT_VARIANT=m25: 300/100/100 patients, see
+    # scripts/cardiac/experiments/make_m25_split.py). Default: the official 400/50/50 split.
+    variant = os.environ.get("CAMUS_SPLIT_VARIANT", "")
+    suffix = f"_{variant}" if variant else ""
     split_file = os.path.join(
-        data_folder_path, "database_split", f"subgroup_{split}.txt"
+        data_folder_path, "database_split", f"subgroup_{split}{suffix}.txt"
     )
     with open(split_file) as f:
         return sorted(line.strip() for line in f if line.strip())
@@ -523,10 +529,11 @@ class CAMUSPatchSupervised(Dataset):
             subject["image"].data = img_resampled
             subject["label"].data = label_resampled.int()
 
-        subject = _pad_to_min_size(subject, PATCH_SIZE)
+        patch_size = int(self.camus_cfg.get("patch_size", PATCH_SIZE))
+        subject = _pad_to_min_size(subject, patch_size)
 
         sampler = tio.data.LabelSampler(
-            patch_size=(PATCH_SIZE, PATCH_SIZE, 1),
+            patch_size=(patch_size, patch_size, 1),
             label_name="label",
             label_probabilities={
                 0: 0.4,  # BACKGROUND

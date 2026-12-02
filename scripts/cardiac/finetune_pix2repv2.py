@@ -130,6 +130,7 @@ def main(
         deterministic="warn",
         logger=wandb_logger,
         max_epochs=cfg.finetuning.num_epochs,
+        accumulate_grad_batches=int(cfg.finetuning.get("accumulate_grad_batches", 1)),
         log_every_n_steps=log_every_n_steps,
         callbacks=[
             LearningRateMonitor(logging_interval="step"),
