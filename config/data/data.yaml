@@ -2,11 +2,43 @@ val_ratio: 0.1
 batch_size_pretraining: 16 
 batch_size_finetuning: 16
 random_seed: 42
+acdc_patch_size: 128 # ACDC fine-tuning patch side at 1.0 mm (EXPLORATORY: heart-size rule test)
+acdc_temporal_view_k: 0 # EXPLORATORY (ACDC pretraining): >0 takes the second SSL view from a neighbouring cine frame (|dt| <= k, cyclic)
+acdc_slice_view_k: 0 # EXPLORATORY (3D+t views, Dec 16): >0 also lets the second SSL view come from a neighbouring slice (|dz| <= k, inside the stack); joint with acdc_temporal_view_k
 
 # CAMUS (2D echocardiography) specific parameters. Ignored by the cine-MRI datasets.
 camus:
+  pretrain_patch_size: 128 # pretraining patch side after resizing (e.g. 224)
   patch_size: 128 # finetuning patch size; set = resize_to (e.g. 224) to train on whole images
   resize_to: null # e.g. 128: resize full image to 128x128 (no resample/patch crop); null = original pipeline
+  finetune_crop_min: null # e.g. 0.9: finetune on near-whole crops (side = fraction of the shorter side, resized to patch_size)
+  finetune_crop_max: null # e.g. 1.0
+  finetune_crop_p: null # EXPLORATORY mixed scale: P(near-whole crop) per sample
+  fda_p: 0.0 # EXPLORATORY: P(Fourier low-freq amplitude mix with an unlabelled patient)
+  fda_beta: 0.05
+  finetune_affine_rot: 0.0 # EXPLORATORY
+  finetune_affine_scale: 0.0 # EXPLORATORY
+  finetune_flip_p: 0.0 # EXPLORATORY
+  selected_patients_file: null # EXPLORATORY: json list of labelled patients
+  full_context: false # EXPLORATORY: also return the whole frame and patch positions (frozen external-model branch)
+  full_context_augment: false # EXPLORATORY: apply the training intensity augmentations to that frame too
+  finetune_bg_prob: null # EXPLORATORY: P(fine-tuning patch centred on background), null = 0.4 (structures share the rest)
+  finetune_heart_centre: null # EXPLORATORY: if set (px), training patches are centred on the heart centroid +- this jitter instead of the LabelSampler
+  temporal_frames: null # EXPLORATORY: n > 0 feeds the annotated frame + n-1 neighbours of its half sequence as channels (set pretraining.n_channels=n too)
+  fill_outside: false # EXPLORATORY: replace everything outside the ultrasound sector by a smooth push-pull continuation of the image (no sharp cone edge)
+  mask_channel: false # EXPLORATORY: append the sector mask as a last input channel (set pretraining.backbone.params.in_channels accordingly)
+  fill_mode: pushpull # EXPLORATORY: pushpull (smooth), mirror (reflect across the sector border near it, smooth further out), polar (reflect in polar coords around the apex), speckle (smooth x matched synthetic speckle), polar_speckle, random (one of pushpull/polar/speckle per call)
+  mask_blur: 0 # EXPLORATORY: Gaussian sigma (px) of the mask channel (0 = sharp 0/1)
+  classmix_p: 0 # EXPLORATORY (fine-tuning): probability of pasting the labelled heart of another training patch (with labels) onto the patch
+  us_aug_p: 0 # EXPLORATORY (SSL views): probability of a random depth gain (TGC) curve and of multiplicative speckle, per view
+  temporal_view_k: 0 # EXPLORATORY (pretraining): >0 takes the second SSL view from a neighbouring frame (|dt| <= k) of the same half sequence
+  joint_acdc_ssl: 0 # EXPLORATORY (pretraining on CAMUS): >0 adds this fraction (x len CAMUS) of random ACDC cine-MRI SSL patches per epoch (joint multi-modality backbone)
+  train_sequence_gt_dir: null # EXPLORATORY: train on every half-sequence frame, labels from this folder (training split only)
+  train_repeat: 1 # EXPLORATORY: repeat the training list (step-count control)
+  train_synthetic_dir: null # EXPLORATORY (idea 5): folder of synthetic pairs from explore_synth.py (training split only)
+  train_synthetic_n: 0 # synthetic pairs used per manual image
+  train_pseudo_list: null # EXPLORATORY: json list of [image, pseudo-label] of unlabelled training patients (self-training)
+  drop_myo: false # true: finetune/eval on background, LV, LA only (myocardium -> background; set finetuning.n_classes=3)
   target_spacing: 0.6 # mm, in-plane resampling for all stages (native CAMUS spacing: 0.308 mm)
   views: [2CH, 4CH]
   use_half_sequence_gt: false # false: finetune on ED/ES images only (standard benchmark)

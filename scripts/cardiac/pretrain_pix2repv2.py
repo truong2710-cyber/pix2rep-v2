@@ -263,6 +263,38 @@ if __name__ == "__main__":
             apply_elastic_transform=False,
             split="validation",
         )
+        mix = float(cfg.data.camus.get("joint_acdc_ssl") or 0)
+        if mix > 0:
+            # EXPLORATORY (joint multi-modality pretraining): every epoch also draws mix x len(CAMUS) random ACDC
+            # (cine-MRI) SSL patches with the ACDC default crop range; ACDC val subset added to validation.
+            # The valid-pixel mask (pretraining.valid_mask) is all ones for ACDC.
+            import numpy as _np
+            base = Config(overrides=[]).cfg.pretraining
+            acdc_all = ACDCPatchSSL(cfg=cfg, apply_augmentations=True, apply_elastic_transform=True,
+                                    min_patch_size_factor=base.min_patch_size_factor,
+                                    max_patch_size_factor=base.max_patch_size_factor)
+            acdc_tr, acdc_va = create_train_val_subsets(patch_dataset=acdc_all, cfg=cfg)
+            with_mask = bool(cfg.pretraining.get("valid_mask", False))
+
+            class _Mix(torch.utils.data.Dataset):
+                def __init__(self, cam, acd, n_extra, rand):
+                    self.cam, self.acd, self.n_extra, self.rand = cam, acd, n_extra, rand
+
+                def __len__(self):
+                    return len(self.cam) + self.n_extra
+
+                def __getitem__(self, i):
+                    if i < len(self.cam):
+                        return self.cam[i]
+                    j = int(_np.random.randint(len(self.acd))) if self.rand else (i - len(self.cam)) % len(self.acd)
+                    it = self.acd[j]
+                    if with_mask:
+                        it = tuple(it) + (torch.ones_like(it[0], dtype=torch.int32),)
+                    return it
+
+            camus_ssl_patch_ds = _Mix(camus_ssl_patch_ds, acdc_tr, int(mix * len(camus_ssl_patch_ds)), True)
+            val_camus_ssl_patch_ds = _Mix(val_camus_ssl_patch_ds, acdc_va, min(len(acdc_va), int(mix * len(val_camus_ssl_patch_ds))), False)
+            logger.info(f"joint SSL: {len(camus_ssl_patch_ds)} train items ({camus_ssl_patch_ds.n_extra} ACDC), {len(val_camus_ssl_patch_ds)} val items")
         logger.info("CAMUS dataloaders construction")
         train_loader_ssl = build_patch_loader(
             patch_dataset=camus_ssl_patch_ds,

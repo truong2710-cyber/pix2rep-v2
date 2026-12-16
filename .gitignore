@@ -9,3 +9,8 @@ lightning_logs/
 output/
 /data/
 .venv/
+*.pth
+*.pt
+.pylib_dl/
+.pylib_tf/
+*/logs/*

@@ -119,6 +119,21 @@ class ACDCPatchSSL(Dataset):
             dtype=torch.float32,
         )
         subject = tio.Subject(slice_2d=tio.ScalarImage(tensor=slice_2d_totensor))
+        # EXPLORATORY (temporal views): view 2 from a neighbouring cine frame (|dt| <= k, cyclic) of the same slice
+        # EXPLORATORY (3D+t views, Dec 16): acdc_slice_view_k > 0 also lets view 2 come from a neighbouring slice
+        # (|dz| <= kz, inside the stack); with both set, (dz, dt) is drawn jointly, never (0, 0).
+        kt = int(self.cfg.data.get("acdc_temporal_view_k") or 0)
+        kz = int(self.cfg.data.get("acdc_slice_view_k") or 0)
+        k = kt + kz
+        if k > 0:
+            D, T = img.shape[2], img.shape[3]
+            pairs = [(dz, dt) for dz in range(-kz, kz + 1) for dt in range(-kt, kt + 1)
+                     if (dz, dt) != (0, 0) and 0 <= z_idx + dz < D]
+            if not pairs:  # single-slice stack and no temporal offset: fall back to the same frame
+                pairs = [(0, 0)]
+            dz, dt = pairs[np.random.randint(len(pairs))]
+            sb = rearrange(img.dataobj[:, :, z_idx + dz, (t_idx + dt) % T], "W H -> 1 W H 1")
+            subject.add_image(tio.ScalarImage(tensor=torch.tensor(sb, dtype=torch.float32)), "slice_2d_b")
 
         w, h, _ = subject.spatial_shape
         patch_size_factor = np.random.uniform(
@@ -138,12 +153,13 @@ class ACDCPatchSSL(Dataset):
         resized_patch = self.resizer(patch)  # shape: (C=1, W=128, H=128, D=1)
 
         # SSL photometric augmentations
+        src2 = resized_patch["slice_2d_b"].data if k > 0 else resized_patch["slice_2d"].data
         if self.apply_augmentations:
             view1 = self.pretraining_transform(resized_patch["slice_2d"].data)
-            view2 = self.pretraining_transform(resized_patch["slice_2d"].data)
+            view2 = self.pretraining_transform(src2)
         else:
             view1 = self.intensity_rescaler(resized_patch["slice_2d"].data)
-            view2 = self.intensity_rescaler(resized_patch["slice_2d"].data)
+            view2 = self.intensity_rescaler(src2)
         assert view1.shape == view2.shape  # shape: (C=1, W=128, H=128, D=1)
 
         # Rigid geometric transforms for images and feature maps (equivariance)
@@ -331,8 +347,12 @@ class ACDCPatchSupervised(Dataset):
             subject["label"].data = label_resampled.int()
 
         # During finetuning, sample half background patches and half heart patches
+        ps = int(self.cfg.data.get("acdc_patch_size") or 128)  # EXPLORATORY: fine-tuning patch side (default 128)
+        _, W_, H_, D_ = subject["image"].data.shape
+        if W_ < ps or H_ < ps:  # zero-pad slices smaller than the patch (only for patch sizes > 128)
+            subject = tio.CropOrPad((max(W_, ps), max(H_, ps), D_))(subject)
         sampler = tio.data.LabelSampler(
-            patch_size=(128, 128, 1),
+            patch_size=(ps, ps, 1),
             label_name="label",
             label_probabilities={
                 0: 0.5,  # BACKGROUND

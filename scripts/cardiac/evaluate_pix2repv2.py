@@ -26,6 +26,27 @@ from pix2repv2.utils import utils
 from pix2repv2.utils.utils import Config, setup_pytorch
 
 
+def _polar_fold_back(softmax, pid, device):
+    """EXPLORATORY (idea 3, only when CAMUS_POLAR_ORIG is set): the model ran on the unfolded (beam angle x depth)
+    image. Fold its probabilities back onto the ORIGINAL image grid and return them with the ORIGINAL label, so the
+    Dice below is computed exactly as for the standard pipeline."""
+    import nibabel as nib
+    import numpy as np
+    from scripts.cardiac.experiments.polar_convert import fold_back
+
+    item = "".join(pid)  # patientXXXX_{view}_{ED|ES}
+    pat, view, _ = item.split("_")
+    geo = json.load(open(os.path.join(os.environ["CAMUS_DATASET_FOLDER"], "database_nifti", pat, "geometry.json")))[view]
+    gt = np.asarray(nib.load(os.path.join(os.environ["CAMUS_POLAR_ORIG"], "database_nifti", pat, f"{item}_gt.nii")).dataobj)
+    gt = np.rint(gt.astype(np.float32)).squeeze()
+    probs = softmax[..., 0].detach().cpu().numpy()
+    assert probs.shape[1:] == (geo["n_t"], geo["n_r"]), (probs.shape, geo)
+    back = fold_back(probs, geo, gt.shape)
+    softmax = torch.tensor(back, dtype=torch.float32, device=device)[..., None]
+    masks = torch.tensor(gt, dtype=torch.int32)[None, None, ..., None]
+    return softmax, masks
+
+
 def main(
     cfg: dict,
     loader: torch.utils.data.DataLoader,
@@ -73,12 +94,13 @@ def main(
                 imgs = rearrange(imgs, "1 C W H D -> D C W H").to(device)
 
                 if inference_strategy == "full_image":
-                    logits = finetuned_model(imgs)
+                    # slices in chunks of 4 (eval mode: identical to one batch, avoids OOM on large ACDC volumes)
+                    logits = torch.cat([finetuned_model(imgs[k : k + 4]) for k in range(0, imgs.shape[0], 4)])
                 else:
                     # Sliding window inference from 128x128 patches
                     logits = sliding_window_inference(
                         inputs=imgs,
-                        roi_size=(128, 128),
+                        roi_size=(int(os.environ.get("SW_ROI", 128)),) * 2,  # EXPLORATORY: window = training patch
                         sw_batch_size=16,  # need at least a V100-16GB
                         predictor=finetuned_model,
                         overlap=0.5,
@@ -106,6 +128,9 @@ def main(
                 spacing_out=(sw, sh, sd),
                 mode="bicubic",
             )  # shape: (C, W, H, D)
+
+            if os.environ.get("CAMUS_POLAR_ORIG"):
+                softmax, masks = _polar_fold_back(softmax, pid, device)
 
             predicted_masks = torch.argmax(softmax, dim=0, keepdim=True)
 

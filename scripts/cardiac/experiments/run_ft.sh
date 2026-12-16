@@ -7,7 +7,10 @@ set -uo pipefail
 cd "$(dirname "$0")/../../.."
 GPU=$1; EXP=$2; BB=$3; PCT=$4; STRAT=$5; shift 5
 . .venv/bin/activate
-export CUDA_VISIBLE_DEVICES=$GPU CAMUS_DATASET_FOLDER=$PWD/data/CAMUS_processed WANDB_MODE=${WANDB_MODE:-online}
+export ACDC_DATASET_FOLDER=$PWD/data/ACDC; export CUDA_VISIBLE_DEVICES=$GPU CAMUS_DATASET_FOLDER=$PWD/data/CAMUS_processed WANDB_MODE=${WANDB_MODE:-online}
+# EXPLORATORY (idea 3): experiments named *_polar* train on the unfolded images; evaluation folds predictions back
+# onto the original images and scores them against the original labels.
+case "$EXP" in *_polar*) export CAMUS_DATASET_FOLDER=$PWD/data/CAMUS_polar CAMUS_POLAR_ORIG=$PWD/data/CAMUS_processed;; esac
 mkdir -p output/logs
 echo "[$(date)] start $EXP (gpu $GPU, backbone $BB, ${PCT}pct, $STRAT, overrides: $*)"
 python -m scripts.cardiac.finetune_pix2repv2 --finetuning_dataset CAMUS --exp_name "$EXP" \

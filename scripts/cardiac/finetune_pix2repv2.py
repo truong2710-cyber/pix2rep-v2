@@ -46,6 +46,8 @@ def main(
     resume: bool = False,
     wandb_id: str | None = None,
 ):
+    if cfg.finetuning.get("init_seed") is not None:  # EXPLORATORY: same labelled patients, different init/data order
+        seed_everything(int(cfg.finetuning.init_seed), workers=True)
     meta = wandb_run_meta(
         dataset=dataset,
         stage="finetune",
@@ -311,6 +313,41 @@ if __name__ == "__main__":
             apply_augmentations=False,
             split="validation",
         )
+        n_joint = int(cfg.finetuning.get("joint_acdc_patients") or 0)
+        if n_joint:
+            # EXPLORATORY (cross-modality joint fine-tuning): every CAMUS training item is followed by one random
+            # labelled ACDC (MRI) slice of n_joint patients, at the CAMUS spacing; labels mapped LV->1, MYO->2, RV->0.
+            import copy, os as _os
+            import numpy as _np
+            acdc_root = _os.environ.get("ACDC_DATASET_FOLDER") or str(Path("data/ACDC").resolve())
+            cfg_a = copy.deepcopy(cfg)
+            cfg_a.finetuning.num_patients = n_joint
+            acdc_ids = acdc.select_nested_patient_ids(cfg_a, data_folder_path=acdc_root)
+            acdc_ds = ACDCPatchSupervised(cfg=cfg_a, data_folder_path=acdc_root, is_resampled=True,
+                                          target_spacing=float(cfg.data.camus.target_spacing),
+                                          apply_augmentations=True, apply_elastic_transform=True,
+                                          selected_patients=acdc_ids)
+            logger.info(f"joint fine-tuning: + {len(acdc_ds)} ACDC slices from {len(acdc_ids)} patients {acdc_ids}")
+
+            class _Joint(torch.utils.data.Dataset):
+                def __init__(self, cam, acd):
+                    self.cam, self.acd = cam, acd
+                    self.selected_patients = cam.selected_patients
+
+                def __len__(self):
+                    return 2 * len(self.cam)
+
+                def __getitem__(self, i):
+                    if i % 2 == 0:
+                        return self.cam[i // 2]
+                    img, gt, pid, sp = self.acd[int(_np.random.randint(len(self.acd)))]
+                    g = torch.zeros_like(gt, dtype=torch.int32)
+                    g[gt == 3] = 1
+                    g[gt == 2] = 2
+                    sp = tuple(float(x) for x in sp)
+                    return img.float(), g, pid, (sp + (1.0, 1.0, 1.0))[:3]
+
+            camus_train_sup_patch_ds = _Joint(camus_train_sup_patch_ds, acdc_ds)
         logger.info("CAMUS dataloaders construction")
         train_loader_sup = build_patch_loader(
             camus_train_sup_patch_ds,

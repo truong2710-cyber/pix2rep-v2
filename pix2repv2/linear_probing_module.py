@@ -24,6 +24,14 @@ class Pix2Repv2LinearProbingModule(L.LightningModule):
             self.backbone.n_feature_maps,
             self.cfg.finetuning.n_classes,
         )
+        # EXPLORATORY (finetuning.fusion_teacher=dino3): frozen DINOv3 + a second linear head (BatchNorm + 1x1 conv on its
+        # tokens, zero-initialised) whose logits are added: a linear probe on [Pix2Rep features, DINOv3 features].
+        # Same module and attribute name as in Pix2Repv2FinetuningModule ("late" mode), so evaluation reloads it unchanged.
+        self.fusion = None
+        if self.cfg.finetuning.get("fusion_teacher"):
+            from pix2repv2.models.fusion_teacher import build_fusion
+
+            self.fusion = build_fusion(self.cfg, self.cfg.finetuning.n_classes)
 
         # Fine-tuning loss (for DiceLoss only, set lambda_ce=0.0 in config)
         self.dice_ce_loss = monai.losses.DiceCELoss(
@@ -44,6 +52,8 @@ class Pix2Repv2LinearProbingModule(L.LightningModule):
     def forward(self, images: torch.Tensor) -> torch.Tensor:
         features = self.backbone(images)
         logits = self.finetuning_layer(features)
+        if self.fusion is not None:
+            logits = logits + self.fusion(images)
         return logits  # shape: (B, num_classes, H, W)
 
     def training_step(self, batch, batch_idx):
@@ -91,8 +101,11 @@ class Pix2Repv2LinearProbingModule(L.LightningModule):
         self.dice.reset()
 
     def configure_optimizers(self):
+        params = list(self.finetuning_layer.parameters())
+        if self.fusion is not None:  # the DINOv3 weights themselves are not parameters of the branch (frozen, not saved)
+            params += list(self.fusion.parameters())
         linear_probing_optim = torch.optim.AdamW(
-            self.finetuning_layer.parameters(),
+            params,
             lr=self.cfg.finetuning.linear_probing_lr_outconv,
         )
         return linear_probing_optim

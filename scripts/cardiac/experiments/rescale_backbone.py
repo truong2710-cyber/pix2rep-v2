@@ -19,7 +19,7 @@ from pix2repv2.utils.utils import Config
 ROOT = "output/lightning_logs/pretraining/cardiac"
 
 
-def rescale(sd, init_rms, factor=None):
+def rescale(sd, init_rms, factor=None, mult=1.0, only=None, blocks=None):
     sd = {k: v.clone() for k, v in sd.items()}
     report = []
     for k, w in list(sd.items()):
@@ -28,7 +28,12 @@ def rescale(sd, init_rms, factor=None):
             continue
         if w.ndim != 4:
             continue
-        a = factor if factor is not None else init_rms[k[len("backbone."):]] / w.float().pow(2).mean().sqrt().item()
+        is_dec = k[len("backbone."):].startswith("up")
+        if blocks is not None and k[len("backbone."):].split(".")[0] not in blocks:
+            continue  # EXPLORATORY: rescale only the listed top-level blocks (e.g. up5)
+        if (only == "enc" and is_dec) or (only == "dec" and not is_dec):
+            continue  # EXPLORATORY ablation: rescale only the encoder (down path + bottleneck) or only the decoder (up*)
+        a = factor if factor is not None else init_rms[k[len("backbone."):]] / w.float().pow(2).mean().sqrt().item() * mult
         bn = k.rsplit(".", 2)[0] + (".1" if k.endswith("0.weight") else ".4")
         sd[k] = w * a
         sd[bn + ".running_mean"] = sd[bn + ".running_mean"] * a
@@ -41,6 +46,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--src", required=True); p.add_argument("--dst", required=True)
     p.add_argument("--ckpt_name", default="best"); p.add_argument("--factor", type=float, default=None)
+    p.add_argument("--mult", type=float, default=1.0, help="extra multiplier on the per-layer init-RMS target (1.0 = the standard rescaling)")
+    p.add_argument("--blocks", default=None, help="EXPLORATORY: comma-separated top-level blocks to rescale (e.g. up5 or inc,down1,...)")
+    p.add_argument("--only", choices=["enc", "dec"], default=None, help="EXPLORATORY: rescale only encoder or decoder convs")
     p.add_argument("--overrides", nargs="*", default=[], help="hydra overrides used to build the backbone (e.g. U-Net channel cap)")
     a = p.parse_args()
     cfg = Config(overrides=a.overrides).cfg
@@ -48,12 +56,12 @@ def main():
     fresh = build_backbone(cfg)
     init_rms = {k: v.float().pow(2).mean().sqrt().item() for k, v in fresh.state_dict().items() if v.ndim == 4}
     ck = torch.load(f"{ROOT}/{a.src}/checkpoints/{a.ckpt_name}.ckpt", map_location="cpu", weights_only=False)
-    new_sd, rep = rescale(ck["state_dict"], init_rms, a.factor)
+    new_sd, rep = rescale(ck["state_dict"], init_rms, a.factor, a.mult, a.only, a.blocks.split(",") if a.blocks else None)
 
     # ---- verify function preservation (eval and train mode) ----
     def feats(sd, train):
         m = build_backbone(cfg); m.load_state_dict({k[9:]: v for k, v in sd.items() if k.startswith("backbone.")})
-        m.train(train); torch.manual_seed(1); x = torch.rand(16, 1, 128, 128)
+        m.train(train); torch.manual_seed(1); x = torch.rand(16, int(cfg.pretraining.backbone.params.get("in_channels") or 1), 128, 128)
         with torch.no_grad(): return m(x)
     for train in (False, True):
         f0, f1 = feats(ck["state_dict"], train), feats(new_sd, train)

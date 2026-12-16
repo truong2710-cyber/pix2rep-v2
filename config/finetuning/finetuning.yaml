@@ -1,9 +1,31 @@
 n_classes: 4 # The 3 datasets (ACDC/M&Ms/M&Ms-2) have 4 classes (background, LV, RV, MYO)
 num_patients: 100 # proportion of patients to use during fine-tuning
 num_epochs: 100
+init_seed: null
+lp_epochs: 0 # EXPLORATORY: LP-FT, backbone frozen for the first N epochs
+lr_decoder: null # EXPLORATORY: separate LR for the U-Net decoder (up* blocks) # EXPLORATORY: re-seed after patient selection (same patients, other init / data order) for ensembles
 accumulate_grad_batches: 1 # >1 with a smaller data.batch_size_finetuning keeps the effective batch size at lower memory
 
 in_context_proj_norm: batch
+fusion_teacher: null # EXPLORATORY: dino3 adds a frozen DINOv3 branch to the segmentation head
+fusion_fit: false # EXPLORATORY: true = generic frozen-model branch (image stretched to fill the model input); any non-dino3 teacher uses it anyway
+fusion_mode: late # EXPLORATORY: late = added to the logits; mid = added to the U-Net encoder at stride 8
+fusion_lr: null # EXPLORATORY: learning rate of the DINOv3 branch (null = finetuning_lr_outconv)
+fusion_drop_p: 0.0 # EXPLORATORY: in training, drop the DINOv3 contribution for this fraction of the images
+loss_margin: 0 # EXPLORATORY: >0 computes the training loss only on the central (p - 2m) square of each patch (border = context only)
+patch_schedule: null # EXPLORATORY: training patch side per stage of the run, "x"-separated (e.g. 128x160x192x224x256); the data patch must be the largest size
+joint_acdc_patients: 0 # EXPLORATORY: >0 adds one labelled ACDC (MRI) slice per CAMUS item, from this many ACDC patients (LV/MYO mapped, RV -> background)
+l2sp: 0 # EXPLORATORY: >0 adds l2sp * ||w - w_start||^2 over the backbone (w_start = weights at the first training step)
+ema_decay: 0 # EXPLORATORY: >0 keeps an EMA of the weights (per step); validation / best.ckpt / test use the EMA weights
+bn_frozen: false # EXPLORATORY: backbone BatchNorm layers in eval mode during fine-tuning (pretrained running statistics)
+weight_decay: null # EXPLORATORY: AdamW weight decay at fine-tuning (null = torch default 0.01)
+plugin_twin: false # EXPLORATORY plug-in: frozen copy of the pretrained backbone, features added through a zero-init per-channel gate
+plugin_spr: false # EXPLORATORY plug-in: self-prototype refinement (per-image class prototypes from the prediction, cosine added to the logits, zero-init gate)
+plugin_fap: false # EXPLORATORY plug-in: feature-affinity propagation of the class probabilities (5x5, dilation 2, zero-init gate)
+plugin_imprint: 0 # EXPLORATORY plug-in: >0 = cosine head with this many prototypes per class, imprinted by k-means from the labelled patches before fine-tuning
+plugin_sdf: 0 # EXPLORATORY plug-in: >0 = weight of an auxiliary signed-distance-map head (training only)
+plugin_sdf_tau: 20 # EXPLORATORY: SDF scale in pixels (tanh(d / tau))
+plugin_lr: null # EXPLORATORY: learning rate of the plug-in modules (null = finetuning_lr_outconv)
 
 finetuning_lr_backbone: 5e-5
 finetuning_lr_outconv: 1e-2

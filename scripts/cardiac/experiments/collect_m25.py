@@ -8,7 +8,7 @@ import glob, json, os, re
 import numpy as np
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 EVAL = f"{ROOT}/output/evaluation_results/pix2repv2_test"
-NAME = re.compile(r"^metrics_finetune_CAMUS_(\d+)pct_(finetune|scratch)_(.*?)_?m25r(\d+)_seed(\d+)\.json$")
+NAME = re.compile(r"^metrics_finetune_CAMUS_(\d+)pct_(finetune|scratch|linprobe)_(.*?)_?m25r(\d+)_seed(\d+)\.json$")
 def run_row(f):
     m = NAME.match(os.path.basename(f))
     if not m: return None
@@ -17,7 +17,7 @@ def run_row(f):
     g = d["per_class_global_dice"]; lv, my, la = g["label_1"], g["label_2"], g["label_3"]
     per = np.array([np.array(v).reshape(-1)[:3] for v in d["per_patient_dice_scores"].values()])  # (images, 3)
     pi = per.mean(0)
-    return dict(name=os.path.basename(f)[8:-5], backbone=("scratch (no pretraining)" if strat == "scratch" else tag), res=int(res),
+    return dict(name=os.path.basename(f)[8:-5], backbone=("scratch (no pretraining)" if strat == "scratch" else tag + " (linear probe)" if strat == "linprobe" else tag), res=int(res),
                 pct=int(pct), seed=int(seed), n_images=int(d["n_slices"]),
                 lv_img=pi[0], myo_img=pi[1], la_img=pi[2], lvla_img=(pi[0] + pi[2]) / 2, three_img=pi.mean(),
                 lv_glob=lv, myo_glob=my, la_glob=la, lvla_glob=(lv + la) / 2, three_glob=d["mean_global_dice"])

@@ -6,6 +6,19 @@ num_epochs: 200
 n_channels: 1
 lr_backbone: 5e-4
 lambda_barlow: 5e-3 # same as BT original paper
+cluster_dir: "" # EXPLORATORY: dir with DINO cluster maps (explore_dino_clusters.py); "" = off
+cluster_k: 8
+cluster_gamma: 0.0 # >0: weight pixels by (1/cluster frequency)^gamma in the Barlow loss
+distill_weight: 0.0 # >0: EXPLORATORY distillation from a frozen DINO teacher into the backbone features
+distill_mode: gram # gram = match patch-to-patch cosine similarity matrix; cos = predict teacher patch features
+distill_model: facebook/dinov3-vitb16-pretrain-lvd1689m
+distill_grid: 16
+jepa_weight: 0.0 # >0: add a JEPA-style masked latent prediction loss (EMA target), blocks centred on rare-cluster pixels
+jepa_hidden: 96
+jepa_blocks: 3
+jepa_block_frac: 0.25
+jepa_ema: 0.996
+valid_mask: false # true: Barlow loss only on pixels inside the ultrasound sector and inside the warped image (CAMUS)
 
 # Projection head parameters
 n_feature_maps_mlp: 256

@@ -29,5 +29,5 @@ export CAMUS_SPLIT_VARIANT=m25
 CAMUS_DATASET_FOLDER=$PWD/data/CAMUS_processed CUDA_VISIBLE_DEVICES= python -m scripts.cardiac.experiments.rescale_backbone \
   --src $EXP --dst ${EXP}_rescaled --overrides $ARCH > output/logs/rescale_$EXP.log 2>&1
 ls output/lightning_logs/pretraining/cardiac/${EXP}_rescaled/checkpoints/best.ckpt >/dev/null || { echo "rescale failed"; exit 1; }
-python3 $S/make_m25_clean_tasks.py "$EXP" "$TAG" "$ARCH"
+python3 scripts/cardiac/experiments/make_m25_clean_tasks.py "$EXP" "$TAG" "$ARCH"
 echo "[$(date)] $EXP: rescaled and finetune tasks appended"
